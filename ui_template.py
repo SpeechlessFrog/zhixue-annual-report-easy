@@ -399,7 +399,7 @@ UI_HTML = r"""<!DOCTYPE html>
       <div>
         <div class="pill">纯本地运行 · 零数据上传 · 双版本离线报告</div>
         <h1>智学网年度报告 · 一键生成工具</h1>
-        <p class="lead">无需安装 Python，无需敲命令。3 步自动抓取你的全部历史成绩与像素级精准排名，生成「暗夜星轨年鉴版」+「Replay / Wrapped 活力版」与 Excel 成绩总表。</p>
+        <p class="lead">无需安装 Python，无需敲命令。3 步自动抓取你的全部历史成绩与像素级精准排名，解锁 23 种专属学业人格，生成「暗夜星轨年鉴版」+「Replay / Wrapped 活力版」与 Excel 成绩总表。</p>
       </div>
       <button class="btn-quit" id="quitBtn" onclick="shutdownApp()">安全退出</button>
     </header>

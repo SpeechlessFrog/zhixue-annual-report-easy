@@ -2998,71 +2998,234 @@ def compute_analytics(cleaned: Dict[str, Any], args: argparse.Namespace) -> Dict
     # --- 知识点深度分析 ---
     kp_analytics = compute_kp_analytics(cleaned["clean_kps"], primary_subs)
 
-    # --- 动态计算年度人格称号与荣誉勋章（零硬编码，体面温和） ---
+    # --- 动态计算年度人格称号（23 种多维加权人格池，零硬编码，体面温和且同班不撞车） ---
     overall_avg_rate = safe_mean([s["avg_rate"] for s in sub_stats_overall]) or 75.0
     sub_rates_spread = (
         (max(s["avg_rate"] for s in sub_stats_overall) - min(s["avg_rate"] for s in sub_stats_overall))
         if len(sub_stats_overall) >= 2
         else 0.0
     )
+    avg_std = safe_mean([s["std_rate"] for s in sub_stats_overall if s["count"] >= 3]) or 8.0
     sci_rates = [s["avg_rate"] for s in sub_stats_overall if s["subject"] in ("数学", "物理", "化学", "生物学")]
     hum_rates = [s["avg_rate"] for s in sub_stats_overall if s["subject"] in ("语文", "英语", "历史", "政治", "地理")]
     sci_avg = safe_mean(sci_rates) or 0.0
     hum_avg = safe_mean(hum_rates) or 0.0
 
-    # 末期是否创出高点
-    late_surge = False
-    if len(major_series) >= 4:
-        last3 = [m["p6_rate"] or m["rate"] for m in major_series[-3:]]
-        prev = [m["p6_rate"] or m["rate"] for m in major_series[:-3]]
-        if safe_mean(last3) and safe_mean(prev) and (safe_mean(last3) - safe_mean(prev)) >= 2.0:
-            late_surge = True
-    if true_rank_majors and len(true_rank_majors) >= 3:
-        if true_rank_majors[-1]["grade_pct"] <= min(m["grade_pct"] for m in true_rank_majors) + 0.5:
-            late_surge = True
+    # 大考 vs 平时完整卷发挥差
+    major_rates = [m["p6_rate"] or m["rate"] for m in major_series if (m.get("p6_rate") or m.get("rate")) is not None]
+    daily_rates = [p["rate"] * 100.0 for p in full_papers if p["exam_category"] != "multi_major"]
+    clutch_diff = ((safe_mean(major_rates) or 0.0) - (safe_mean(daily_rates) or 0.0)) if (major_rates and daily_rates) else 0.0
 
-    if late_surge and sci_avg - hum_avg >= 6.0:
-        persona = {
-            "title": "星轨破局者",
-            "subtitle": f"{combo_name}硬核引擎 · 越到后期越滚烫的爆发型选手",
-            "desc": f"数理底盘极其扎实（理科均分率 {sci_avg:.1f}%），更难得的是在漫长节奏里不断调校状态，后期连连刷新个人高点，把沉淀化作了最耀眼的上升弧线。",
-            "tags": [f"{combo_name}优势引擎", "后期强势跃升", f"{len(all_exams)} 场实战老兵"],
-        }
-    elif sub_rates_spread <= 8.0 and overall_avg_rate >= 78.0:
-        persona = {
-            "title": "六边形领航员",
-            "subtitle": "全科均衡无死角 · 稳如磐石的节奏掌控者",
-            "desc": f"各主修科目得分率高度均衡（极差仅 {sub_rates_spread:.1f}%），既无明显短板，又能在大考中持续输出稳定表现。",
-            "tags": ["全科均衡", "超稳发挥", f"{len(all_exams)} 场稳健前行"],
-        }
-    elif sci_avg - hum_avg >= 6.0:
-        persona = {
-            "title": "理性星图建筑师",
-            "subtitle": "逻辑驱动 · 用严谨推演照亮考场",
-            "desc": f"在理科思维的赛道上如鱼得水（理科均分率 {sci_avg:.1f}%），善于拆解复杂问题，用清晰的逻辑和硬核计算筑起自己的核心壁垒。",
-            "tags": ["理科硬核底盘", "逻辑拆解高手", f"{combo_name}专精"],
-        }
-    elif hum_avg - sci_avg >= 6.0:
-        persona = {
-            "title": "人文微光行者",
-            "subtitle": "细腻洞察 · 以文字与思辨沉淀厚度",
-            "desc": f"在语言与人文学科展现出色敏锐度（均分率 {hum_avg:.1f}%），兼顾细腻表达与长期积累，走出独具韵味的成长曲线。",
-            "tags": ["人文底蕴深厚", "表达与思辨", "温和而坚定"],
-        }
-    elif late_surge:
-        persona = {
-            "title": "长跑逆袭者",
-            "subtitle": "厚积薄发 · 走过起伏终见星河",
-            "desc": "不惧中段震荡，在一次次复盘与打磨中把曲线稳稳拉向高处，后程表现证明了坚持的复利价值。",
-            "tags": ["后程发力", "超强韧性", "成长型思维"],
-        }
-    else:
-        persona = {
-            "title": "星夜长跑家",
-            "subtitle": "日拱一卒 · 在每一次提笔中积蓄光芒",
-            "desc": f"跨越 {span_days} 天、经历 {len(all_exams)} 场大小检测，每一次作答、每一条错题记录，都是认真走过青春的真实注脚。",
-            "tags": ["笃行不怠", "全周期深耕", f"{len(all_exams)} 场成长印记"],
-        }
+    # 后程跃升幅度 & 末期真实位次创高点
+    late_delta = 0.0
+    if len(major_rates) >= 4:
+        k = max(2, len(major_rates) // 3)
+        late_delta = (sum(major_rates[-k:]) / k) - (sum(major_rates[:k]) / k)
+    tr_peak_late = bool(
+        len(true_rank_majors) >= 3
+        and true_rank_majors[-1]["grade_pct"] <= min(m["grade_pct"] for m in true_rank_majors) + 0.5
+    )
+
+    # 王牌学科相对个人均线的突出度
+    ranked_subs = sorted(sub_stats_overall, key=lambda s: (s["avg_rate"], s["count"]), reverse=True)
+    top_sub = ranked_subs[0] if ranked_subs else None
+    second_sub = ranked_subs[1] if len(ranked_subs) >= 2 else None
+    top_lead_over_avg = (top_sub["avg_rate"] - overall_avg_rate) if top_sub else 0.0
+    top_lead_over_2nd = (top_sub["avg_rate"] - second_sub["avg_rate"]) if (top_sub and second_sub) else 0.0
+
+    full_cnt = len(full_score_hall)
+    full_paper_full_cnt = sum(1 for f in full_score_hall if f.get("is_full_paper"))
+    near_cnt = sum(
+        1 for p in full_papers
+        if (p.get("full_mark") or 0) >= 50
+        and p.get("final_score") is not None
+        and 0.05 < (p["full_mark"] - p["final_score"]) <= 2.05
+    )
+    max_bonus = bonus_exams[0]["bonus"] if bonus_exams else 0.0
+    bonus_cnt = len(bonus_exams)
+    conquered = kp_analytics.get("conquered", [])
+    top_kp_delta = conquered[0]["delta"] if conquered else 0.0
+    exam_cnt = len(all_exams)
+
+    persona_candidates: List[Tuple[float, Dict[str, Any]]] = []
+
+    def _add_persona(score: float, title: str, subtitle: str, desc: str, tags: List[str]) -> None:
+        if score > 0:
+            persona_candidates.append((score, {"title": title, "subtitle": subtitle, "desc": desc, "tags": tags[:3]}))
+
+    # 1. 星轨破局者（后程爆发 + 末期冲峰）
+    s_break = 0.0
+    if tr_peak_late:
+        s_break += 58.0
+    if late_delta >= 2.0:
+        s_break += 34.0 + min(26.0, late_delta * 3.5)
+    if sci_avg - hum_avg >= 5.0 and (tr_peak_late or late_delta >= 1.5):
+        s_break += 24.0
+    _add_persona(
+        s_break,
+        "星轨破局者",
+        f"{combo_name}硬核引擎 · 越到后期越滚烫的爆发型选手",
+        "后期状态持续攀升并刷新个人高点，把一路沉淀化作最耀眼的上升弧线。",
+        [f"{combo_name}优势引擎", "后期强势跃升", f"{exam_cnt} 场实战老兵"],
+    )
+
+    # 2. 大考大心脏
+    if clutch_diff >= 3.0 and len(major_rates) >= 3:
+        _add_persona(
+            48.0 + min(38.0, clutch_diff * 5.2),
+            "大考大心脏",
+            f"越到大型联考越亢奋 · 大考均率比平时高出 +{clutch_diff:.1f}%",
+            "平时低调蓄力，一上大考舞台立刻开启专注模式，关键节点从不掉链子。",
+            [f"大考加成 +{clutch_diff:.1f}%", "关键战稳健", f"{len(major_rates)} 场大考历练"],
+        )
+
+    # 3. 六边形全能王
+    if len(sub_stats_overall) >= 5 and sub_rates_spread <= 9.5 and overall_avg_rate >= 74.0:
+        _add_persona(
+            52.0 + (9.5 - sub_rates_spread) * 4.5 + max(0.0, overall_avg_rate - 75.0) * 0.8,
+            "六边形全能王",
+            f"全科均衡无死角 · 主修极差仅 {sub_rates_spread:.1f}%",
+            "各门学科齐头并进、几乎找不到明显短板，是考场上最让人安心的全能选手。",
+            ["全科高度均衡", f"综合均率 {overall_avg_rate:.1f}%", "无明显短板"],
+        )
+
+    # 4. 稳如定海针
+    if avg_std <= 6.2 and len(full_papers) >= 15:
+        _add_persona(
+            50.0 + (6.2 - avg_std) * 9.0,
+            "稳如定海针",
+            f"超低波动掌控者 · 学科平均波动仅 ±{avg_std:.1f}%",
+            "不因试卷起伏而乱了阵脚，用惊人的稳定度把每一次发挥都稳稳托在高位。",
+            [f"超低波动 ±{avg_std:.1f}%", "节奏掌控大师", f"{exam_cnt} 场稳步前行"],
+        )
+
+    # 5~13. 九大学科单核王牌
+    sub_archetypes = {
+        "数学": ("数海破浪手", "逻辑推演与计算的绝对王牌", "在函数与几何的星海里游刃有余，数学是你最硬核的得分引擎。"),
+        "物理": ("引力场主理人", "用物理直觉拆解万物规律", "面对复杂模型总能一眼看穿本质，硬核物理思维自带光环。"),
+        "化学": ("元素炼金师", "方程式与推断里的精准玩家", "微观机理与实验推断拿捏自如，化学卷就是你的高能实验室。"),
+        "生物学": ("生命密码官", "细腻洞察与逻辑推理双在线", "既记得住繁复细节又算得清遗传逻辑，生物屡屡贡献高光分。"),
+        "语文": ("墨韵拾光者", "以文字厚度与思辨照亮考场", "在字里行间沉淀温度与洞察，语文是你极具辨识度的精神底色。"),
+        "英语": ("双语漫游者", "语感与节奏感拉满的外语达人", "词汇与语篇流畅丝滑，英语始终是你稳稳拿分的强力王牌。"),
+        "历史": ("史海策论家", "纵览古今脉络的思辨行者", "善于在纵横时空里抽丝剥茧，用清晰史观交出漂亮答卷。"),
+        "政治": ("时代思辨官", "逻辑清晰、视角敏锐的析理高手", "把抽象理论与现实议题融会贯通，答题条理分明直击要点。"),
+        "地理": ("山河绘卷师", "兼具空间格局与自然洞察", "上察天文气候、下观山川人文，地图在手便自有乾坤。"),
+    }
+    if top_sub and top_sub["subject"] in sub_archetypes:
+        s_name = top_sub["subject"]
+        a_title, a_sub, a_desc = sub_archetypes[s_name]
+        sub_score = 32.0 + max(0.0, top_lead_over_avg) * 3.8 + max(0.0, top_lead_over_2nd) * 3.2
+        if top_sub["avg_rate"] >= 86.0:
+            sub_score += 10.0
+        if top_sub["full_score_count"] >= 2:
+            sub_score += 8.0
+        _add_persona(
+            sub_score,
+            a_title,
+            f"{s_name}均率 {top_sub['avg_rate']}% 领跑 · {a_sub}",
+            a_desc,
+            [f"{s_name}头号王牌", f"最高 {fmt_num(top_sub['peak_score'])}/{fmt_num(top_sub['peak_full'])}", f"{combo_name}专精"],
+        )
+
+    # 14. 满分收割机
+    if full_paper_full_cnt >= 6 or full_cnt >= 16:
+        _add_persona(
+            46.0 + full_paper_full_cnt * 4.0 + min(20.0, full_cnt * 1.2),
+            "满分收割机",
+            f"累计斩获 {full_cnt} 次满分 · 追求极致的考场收藏家",
+            "一次次把试卷写到 100% 满格，用实力证明什么叫「扣分根本不存在」。",
+            [f"{full_cnt} 张满分答卷", "极致精准度", f"{exam_cnt} 场高能实战"],
+        )
+
+    # 15. 细节差一分星人
+    if near_cnt >= 6 and near_cnt > full_paper_full_cnt:
+        _add_persona(
+            52.0 + near_cnt * 3.2,
+            "细节差一分星人",
+            f"{near_cnt} 次只差 1–2 分满分 · 离完美永远只剩半步",
+            "实力早已拉满，偏偏总和满分玩「惊险擦肩」，每一次都让人又爱又笑。",
+            [f"{near_cnt} 次擦肩满分", "实力隐形王者", "自带戏剧张力"],
+        )
+
+    # 16. 赋分锦鲤体质
+    if max_bonus >= 45.0 and bonus_cnt >= 6:
+        _add_persona(
+            42.0 + min(34.0, (max_bonus - 30.0) * 0.9) + min(14.0, bonus_cnt * 0.8),
+            "赋分锦鲤体质",
+            f"单场赋分狂涨 +{fmt_num(max_bonus)} 分 · {bonus_cnt} 场正向加持",
+            "选科排名优势在赋分规则下频频放大，硬实力叠满锦鲤运。",
+            [f"最高赋分 +{fmt_num(max_bonus)}", f"{bonus_cnt} 场正向红利", f"{combo_name}优势"],
+        )
+
+    # 17. 难点粉碎机
+    if len(conquered) >= 8 and top_kp_delta >= 35.0:
+        _add_persona(
+            44.0 + min(26.0, top_kp_delta * 0.45) + min(18.0, len(conquered) * 0.6),
+            "难点粉碎机",
+            f"满血攻克 {len(conquered)} 项难点 · 单点最高逆袭 +{top_kp_delta:.0f}%",
+            "最不怕遇上不会的题，越难啃的知识点越能被你一点点拆解通关。",
+            [f"攻克 {len(conquered)} 项难点", f"最高跃升 +{top_kp_delta:.0f}%", "越错越强复盘派"],
+        )
+
+    # 18. 反差逆袭黑马
+    if contrast_story and contrast_story.get("weak_count", 0) >= 6 and contrast_story.get("peak_rate", 0) >= 80.0:
+        _add_persona(
+            46.0 + min(24.0, contrast_story["weak_count"] * 2.2) + (contrast_story["peak_rate"] - 78.0) * 1.5,
+            "反差逆袭黑马",
+            f"被标 {contrast_story['weak_count']} 次「偏科」的{contrast_story['subject']}照样飙出高光",
+            "谁说标签能定义上限？硬是把曾经的痛点打成了全篇最燃的反差名场面。",
+            [f"{contrast_story['subject']}惊艳反杀", "拒绝被标签定义", "自带反转剧本"],
+        )
+
+    # 19. 长跑逆袭者
+    if late_delta >= 3.5:
+        _add_persona(
+            50.0 + min(36.0, late_delta * 4.5),
+            "长跑逆袭者",
+            f"后程均分率较前期大涨 +{late_delta:.1f}% · 越跑越快的耐力派",
+            "不惧中段起伏，在一次次复盘中把曲线稳稳拉向高处，写下成长的复利曲线。",
+            [f"后程大涨 +{late_delta:.1f}%", "超强韧性", "成长型选手"],
+        )
+
+    # 20. 高燃连考铁人
+    if longest_week_streak >= 16 or exam_cnt >= 220:
+        _add_persona(
+            40.0 + min(24.0, longest_week_streak * 1.0) + min(18.0, exam_cnt * 0.06),
+            "高燃连考铁人",
+            f"最长连续 {longest_week_streak} 周不断档 · {exam_cnt} 场实战全勤打卡",
+            "从第一场考到最后一场，高密度节奏下始终在线，把坚持刻进了每一张试卷。",
+            [f"连考 {longest_week_streak} 周不断档", f"{exam_cnt} 场全勤老兵", "超强续航力"],
+        )
+
+    # 21~22. 理性星图师 / 人文微光行者
+    if sci_avg - hum_avg >= 6.0:
+        _add_persona(
+            44.0 + min(22.0, (sci_avg - hum_avg) * 1.8),
+            "理性星图师",
+            f"理科均率 {sci_avg:.1f}% · 用严谨逻辑照亮考场",
+            "在数理化的逻辑赛道上如鱼得水，擅长拆解复杂问题并稳步拿分。",
+            ["理科硬核底盘", "逻辑拆解高手", f"{combo_name}专精"],
+        )
+    elif hum_avg - sci_avg >= 5.0:
+        _add_persona(
+            44.0 + min(22.0, (hum_avg - sci_avg) * 2.0),
+            "人文微光行者",
+            f"人文均率 {hum_avg:.1f}% · 细腻洞察与思辨沉淀厚度",
+            "在语言与人文学科展现敏锐领悟力，走出独具韵味的成长曲线。",
+            ["人文底蕴深厚", "表达与思辨", "温和而坚定"],
+        )
+
+    # 23. 逐光成长家（温和兜底）
+    _add_persona(
+        30.0,
+        "逐光成长家",
+        f"跨越 {span_days} 天 · 在每一次提笔中积蓄光芒",
+        f"经历 {exam_cnt} 场大小检测，每一次作答与复盘，都是认真走过青春的真实注脚。",
+        ["笃行不怠", "全周期深耕", f"{exam_cnt} 场成长印记"],
+    )
+
+    persona_candidates.sort(key=lambda item: item[0], reverse=True)
+    persona = persona_candidates[0][1]
 
     # 动态解锁荣誉勋章（每枚勋章都有真实数据依据）
     badges: List[Dict[str, Any]] = []
@@ -6898,6 +7061,257 @@ def _fmt_comma(v: float) -> str:
     return f"{v:,.1f}"
 
 
+def compute_rich_persona(
+    cleaned: Dict[str, Any],
+    base: Dict[str, Any],
+    fun_metrics: Dict[str, Any],
+) -> Dict[str, Any]:
+    """
+    20 种多维加权动态人格引擎（零硬编码、零敏感词、全分段体面有活力）。
+    即使同一个班、同一选科组合的同学，也会根据各自最突出的个人特质
+    （王牌学科、大考发挥差、稳定度、后程跃升、满分/擦肩、赋分、知识点逆袭、连考毅力等）
+    获得差异化的专属称号与定制标签。
+    """
+    all_exams = cleaned["all_exams"]
+    all_papers = cleaned["all_papers"]
+    full_papers = [p for p in all_papers if p["is_full_paper"] and p["rate"] is not None]
+    meta = base["meta"]
+    hero = base["hero"]
+    sub_stats = base["subject_stats"]
+    major_series = base["major_series"]
+    true_rank = base["true_rank"]
+    kp = base["kp"]
+    highlights = base["highlights"]
+    combo_name = meta.get("combo_name", "综合")
+
+    overall_avg = safe_mean([s["avg_rate"] for s in sub_stats]) or 75.0
+    sub_spread = (
+        max(s["avg_rate"] for s in sub_stats) - min(s["avg_rate"] for s in sub_stats)
+        if len(sub_stats) >= 2 else 0.0
+    )
+    avg_std = safe_mean([s["std_rate"] for s in sub_stats if s["count"] >= 3]) or 8.0
+
+    sci_rates = [s["avg_rate"] for s in sub_stats if s["subject"] in ("数学", "物理", "化学", "生物学")]
+    hum_rates = [s["avg_rate"] for s in sub_stats if s["subject"] in ("语文", "英语", "历史", "政治", "地理")]
+    sci_avg = safe_mean(sci_rates) or 0.0
+    hum_avg = safe_mean(hum_rates) or 0.0
+
+    # 大考 vs 平时完整卷发挥差（大考型选手指标）
+    major_rates = [m["p6_rate"] or m["rate"] for m in major_series if (m.get("p6_rate") or m.get("rate")) is not None]
+    daily_rates = [p["rate"] * 100.0 for p in full_papers if p["exam_category"] != "multi_major"]
+    clutch_diff = ((safe_mean(major_rates) or 0.0) - (safe_mean(daily_rates) or 0.0)) if (major_rates and daily_rates) else 0.0
+
+    # 后程跃升幅度
+    late_delta = 0.0
+    if len(major_rates) >= 4:
+        k = max(2, len(major_rates) // 3)
+        late_delta = (sum(major_rates[-k:]) / k) - (sum(major_rates[:k]) / k)
+    tr_majors = true_rank.get("majors", [])
+    tr_peak_late = bool(
+        len(tr_majors) >= 3
+        and tr_majors[-1]["grade_pct"] <= min(m["grade_pct"] for m in tr_majors) + 0.5
+    )
+
+    # 王牌学科相对个人均线的突出度
+    ranked_subs = sorted(sub_stats, key=lambda s: (s["avg_rate"], s["count"]), reverse=True)
+    top_sub = ranked_subs[0] if ranked_subs else None
+    second_sub = ranked_subs[1] if len(ranked_subs) >= 2 else None
+    top_lead_over_avg = (top_sub["avg_rate"] - overall_avg) if top_sub else 0.0
+    top_lead_over_2nd = (top_sub["avg_rate"] - second_sub["avg_rate"]) if (top_sub and second_sub) else 0.0
+
+    full_cnt = fun_metrics["full_score_count"]
+    full_paper_full_cnt = sum(1 for f in highlights.get("full_score_hall", []) if f.get("is_full_paper"))
+    near_cnt = fun_metrics["near_perfect_count"]
+    max_bonus = highlights.get("max_bonus", 0.0)
+    bonus_cnt = highlights.get("total_bonus_count", 0)
+    conquered = kp.get("conquered", [])
+    top_kp_delta = conquered[0]["delta"] if conquered else 0.0
+    contrast = highlights.get("contrast_story")
+    week_streak = hero.get("longest_week_streak", 0)
+    exam_cnt = len(all_exams)
+
+    candidates: List[Tuple[float, Dict[str, Any]]] = []
+
+    def add(score: float, title: str, subtitle: str, desc: str, tags: List[str]) -> None:
+        if score > 0:
+            candidates.append((score, {"title": title, "subtitle": subtitle, "desc": desc, "tags": tags[:3]}))
+
+    # 1. 星轨破局者（后程爆发 + 末期冲峰）
+    s_break = 0.0
+    if tr_peak_late:
+        s_break += 58.0
+    if late_delta >= 2.0:
+        s_break += 34.0 + min(26.0, late_delta * 3.5)
+    if sci_avg - hum_avg >= 5.0 and (tr_peak_late or late_delta >= 1.5):
+        s_break += 24.0
+    add(
+        s_break,
+        "星轨破局者",
+        f"{combo_name}硬核引擎 · 越到后期越滚烫的爆发型选手",
+        f"后期状态持续攀升并刷新个人高点，把一路沉淀化作最耀眼的上升弧线。",
+        [f"{combo_name}优势引擎", "后期强势跃升", f"{exam_cnt} 场实战老兵"],
+    )
+
+    # 2. 大考型大心脏（大战超常发挥）
+    if clutch_diff >= 3.0 and len(major_rates) >= 3:
+        add(
+            48.0 + min(38.0, clutch_diff * 5.2),
+            "大考大心脏",
+            f"越到大型联考越亢奋 · 大考均率比平时高出 +{clutch_diff:.1f}%",
+            f"平时低调蓄力，一上大考舞台立刻开启专注模式，关键节点从不掉链子。",
+            [f"大考加成 +{clutch_diff:.1f}%", "关键战稳健", f"{len(major_rates)} 场大考历练"],
+        )
+
+    # 3. 六边形全能王（全科高度均衡）
+    if len(sub_stats) >= 5 and sub_spread <= 9.5 and overall_avg >= 74.0:
+        add(
+            52.0 + (9.5 - sub_spread) * 4.5 + max(0.0, overall_avg - 75.0) * 0.8,
+            "六边形全能王",
+            f"全科均衡无死角 · 主修极差仅 {sub_spread:.1f}%",
+            f"各门学科齐头并进、几乎找不到明显短板，是考场上最让人安心的全能选手。",
+            ["全科高度均衡", f"综合均率 {overall_avg:.1f}%", "无明显短板"],
+        )
+
+    # 4. 稳如定海针（极低波动率）
+    if avg_std <= 6.2 and len(full_papers) >= 15:
+        add(
+            50.0 + (6.2 - avg_std) * 9.0,
+            "稳如定海针",
+            f"超低波动掌控者 · 学科平均波动仅 ±{avg_std:.1f}%",
+            f"不因试卷起伏而乱了阵脚，用惊人的稳定度把每一次发挥都稳稳托在高位。",
+            [f"超低波动 ±{avg_std:.1f}%", "节奏掌控大师", f"{exam_cnt} 场稳步前行"],
+        )
+
+    # 5~11. 学科单核王牌（同班理科/文科不同强科自然分流！）
+    sub_archetypes = {
+        "数学": ("数海破浪手", "逻辑推演与计算的绝对王牌", "在函数与几何的星海里游刃有余，数学是你最硬核的得分引擎。"),
+        "物理": ("引力场主理人", "用物理直觉拆解万物规律", "面对复杂模型总能一眼看穿本质，硬核物理思维自带光环。"),
+        "化学": ("元素炼金师", "方程式与推断里的精准玩家", "微观机理与实验推断拿捏自如，化学卷就是你的高能实验室。"),
+        "生物学": ("生命密码官", "细腻洞察与逻辑推理双在线", "既记得住繁复细节又算得清遗传逻辑，生物屡屡贡献高光分。"),
+        "语文": ("墨韵拾光者", "以文字厚度与思辨照亮考场", "在字里行间沉淀温度与洞察，语文是你极具辨识度的精神底色。"),
+        "英语": ("双语漫游者", "语感与节奏感拉满的外语达人", "词汇与语篇流畅丝滑，英语始终是你稳稳拿分的强力王牌。"),
+        "历史": ("史海策论家", "纵览古今脉络的思辨行者", "善于在纵横时空里抽丝剥茧，用清晰史观交出漂亮答卷。"),
+        "政治": ("时代思辨官", "逻辑清晰、视角敏锐的析理高手", "把抽象理论与现实议题融会贯通，答题条理分明直击要点。"),
+        "地理": ("山河绘卷师", "兼具空间格局与自然洞察", "上察天文气候、下观山川人文，地图在手便自有乾坤。"),
+    }
+    if top_sub and top_sub["subject"] in sub_archetypes:
+        s_name = top_sub["subject"]
+        a_title, a_sub, a_desc = sub_archetypes[s_name]
+        # 只有当该王牌学科真正突出于个人均线或大幅领先第二名时，才给高分
+        sub_score = 32.0 + max(0.0, top_lead_over_avg) * 3.8 + max(0.0, top_lead_over_2nd) * 3.2
+        if top_sub["avg_rate"] >= 86.0:
+            sub_score += 10.0
+        if top_sub["full_score_count"] >= 2:
+            sub_score += 8.0
+        add(
+            sub_score,
+            a_title,
+            f"{s_name}均率 {top_sub['avg_rate']}% 领跑 · {a_sub}",
+            a_desc,
+            [f"{s_name}头号王牌", f"最高 {_fmt_score_clean(top_sub['peak_score'])}/{_fmt_score_clean(top_sub['peak_full'])}", f"{combo_name}专精"],
+        )
+
+    # 12. 满分收割机（满分次数特别多）
+    if full_paper_full_cnt >= 6 or full_cnt >= 16:
+        add(
+            46.0 + full_paper_full_cnt * 4.0 + min(20.0, full_cnt * 1.2),
+            "满分收割机",
+            f"累计斩获 {full_cnt} 次满分 · 追求极致的考场收藏家",
+            f"一次次把试卷写到 100% 满格，用实力证明什么叫「扣分根本不存在」。",
+            [f"{full_cnt} 张满分答卷", "极致精准度", f"{exam_cnt} 场高能实战"],
+        )
+
+    # 13. 擦肩完美主义者（差 1~2 分满分远超真正满分，幽默有梗）
+    if near_cnt >= 6 and near_cnt > full_paper_full_cnt:
+        add(
+            52.0 + near_cnt * 3.2,
+            "细节差一分星人",
+            f"{near_cnt} 次只差 1–2 分满分 · 离完美永远只剩半步",
+            f"实力早已拉满，偏偏总和满分玩「惊险擦肩」，每一次都让人又爱又笑。",
+            [f"{near_cnt} 次擦肩满分", "实力隐形王者", "自带戏剧张力"],
+        )
+
+    # 14. 赋分锦鲤体质（高赋分红利）
+    if max_bonus >= 45.0 and bonus_cnt >= 6:
+        add(
+            42.0 + min(34.0, (max_bonus - 30.0) * 0.9) + min(14.0, bonus_cnt * 0.8),
+            "赋分锦鲤体质",
+            f"单场赋分狂涨 +{_fmt_score_clean(max_bonus)} 分 · {bonus_cnt} 场正向加持",
+            f"选科排名优势在赋分规则下频频放大，硬实力叠满锦鲤运。",
+            [f"最高赋分 +{_fmt_score_clean(max_bonus)}", f"{bonus_cnt} 场正向红利", f"{combo_name}优势"],
+        )
+
+    # 15. 难点粉碎机（知识点大逆袭）
+    if len(conquered) >= 8 and top_kp_delta >= 35.0:
+        add(
+            44.0 + min(26.0, top_kp_delta * 0.45) + min(18.0, len(conquered) * 0.6),
+            "难点粉碎机",
+            f"满血攻克 {len(conquered)} 项难点 · 单点最高逆袭 +{top_kp_delta:.0f}%",
+            f"最不怕遇上不会的题，越难啃的知识点越能被你一点点拆解通关。",
+            [f"攻克 {len(conquered)} 项难点", f"最高跃升 +{top_kp_delta:.0f}%", "越错越强复盘派"],
+        )
+
+    # 16. 反差逆袭黑马（偏科科逆袭）
+    if contrast and contrast.get("weak_count", 0) >= 6 and contrast.get("peak_rate", 0) >= 80.0:
+        add(
+            46.0 + min(24.0, contrast["weak_count"] * 2.2) + (contrast["peak_rate"] - 78.0) * 1.5,
+            "反差逆袭黑马",
+            f"被标 {contrast['weak_count']} 次「偏科」的{contrast['subject']}照样飙出高光",
+            f"谁说标签能定义上限？硬是把曾经的痛点打成了全篇最燃的反差名场面。",
+            [f"{contrast['subject']}惊艳反杀", "拒绝被标签定义", "自带反转剧本"],
+        )
+
+    # 17. 长跑逆袭者（全周期显著进步）
+    if late_delta >= 3.5:
+        add(
+            50.0 + min(36.0, late_delta * 4.5),
+            "长跑逆袭者",
+            f"后程均分率较前期大涨 +{late_delta:.1f}% · 越跑越快的耐力派",
+            f"不惧中段起伏，在一次次复盘中把曲线稳稳拉向高处，写下成长的复利曲线。",
+            [f"后程大涨 +{late_delta:.1f}%", "超强韧性", "成长型选手"],
+        )
+
+    # 18. 高燃连考铁人（高密度实战与长连考）
+    if week_streak >= 16 or exam_cnt >= 220:
+        add(
+            40.0 + min(24.0, week_streak * 1.0) + min(18.0, exam_cnt * 0.06),
+            "高燃连考铁人",
+            f"最长连续 {week_streak} 周不断档 · {exam_cnt} 场实战全勤打卡",
+            f"从第一场考到最后一场，高密度节奏下始终在线，把坚持刻进了每一张试卷。",
+            [f"连考 {week_streak} 周不断档", f"{exam_cnt} 场全勤老兵", "超强续航力"],
+        )
+
+    # 19. 理性星图师 / 人文微光行者（文理大类稳健画像）
+    if sci_avg - hum_avg >= 6.0:
+        add(
+            44.0 + min(22.0, (sci_avg - hum_avg) * 1.8),
+            "理性星图师",
+            f"理科均率 {sci_avg:.1f}% · 用严谨逻辑照亮考场",
+            f"在数理化的逻辑赛道上如鱼得水，擅长拆解复杂问题并稳步拿分。",
+            ["理科硬核底盘", "逻辑拆解高手", f"{combo_name}专精"],
+        )
+    elif hum_avg - sci_avg >= 5.0:
+        add(
+            44.0 + min(22.0, (hum_avg - sci_avg) * 2.0),
+            "人文微光行者",
+            f"人文均率 {hum_avg:.1f}% · 细腻洞察与思辨沉淀厚度",
+            f"在语言与人文学科展现敏锐领悟力，走出独具韵味的成长曲线。",
+            ["人文底蕴深厚", "表达与思辨", "温和而坚定"],
+        )
+
+    # 20. 逐光成长家（温和兜底）
+    add(
+        30.0,
+        "逐光成长家",
+        f"跨越 {hero['span_days']} 天 · 在每一次提笔中积蓄光芒",
+        f"经历 {exam_cnt} 场大小检测，每一次作答与复盘，都是认真走过青春的真实注脚。",
+        ["笃行不怠", "全周期深耕", f"{exam_cnt} 场成长印记"],
+    )
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
 def compute_wrapped_payload(cleaned: Dict[str, Any], base: Dict[str, Any]) -> Dict[str, Any]:
     """
     基于清洗后的全量数据和基础分析结果，生成 Apple Music Replay × Spotify Wrapped
@@ -7040,6 +7454,17 @@ def compute_wrapped_payload(cleaned: Dict[str, Any], base: Dict[str, Any]) -> Di
         s = item["subject"]
         if s not in best_single_rank_by_sub:
             best_single_rank_by_sub[s] = item
+
+    # ---- C2. 计算 20 种多维加权专属人格（大幅降低同班撞车率） ----
+    persona = compute_rich_persona(
+        cleaned,
+        base,
+        {
+            "full_score_count": len(full_hall),
+            "near_perfect_count": len(near_perfect_raw),
+            "half_point_count": half_point_count,
+        },
+    )
 
     # ---- D. 组装 10~12 屏极简故事流 ----
     slides: List[Dict[str, Any]] = []
