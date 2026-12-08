@@ -1,0 +1,23 @@
+# Output & user cache
+智学网年度报告_输出/
+_cache/
+auth.json
+*.har
+captured_apis.json
+raw_export_data.json
+*.xlsx
+*.xls
+启动错误日志.txt
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+
+# Python cache & venv
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+Thumbs.db

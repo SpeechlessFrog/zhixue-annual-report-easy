@@ -1,0 +1,138 @@
+name: Build and Release Desktop App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Windows single-file exe
+        run: |
+          pyinstaller --noconfirm --clean --onefile --noconsole `
+            --name "ZhixueReportApp" `
+            --hidden-import openpyxl `
+            --hidden-import numpy `
+            --hidden-import PIL `
+            --hidden-import requests `
+            app.py
+
+      - name: Package Windows release zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release_win" | Out-Null
+          Copy-Item "dist\ZhixueReportApp.exe" "release_win\智学网年度报告一键生成.exe"
+          Copy-Item "使用说明.txt" "release_win\点我先看_使用说明.txt"
+          Compress-Archive -Path "release_win\*" -DestinationPath "ZhixueAnnualReport-Windows.zip" -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: ZhixueAnnualReport-Windows.zip
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build macOS app bundle
+        run: |
+          pyinstaller --noconfirm --clean --windowed \
+            --name "ZhixueReportApp" \
+            --hidden-import openpyxl \
+            --hidden-import numpy \
+            --hidden-import PIL \
+            --hidden-import requests \
+            app.py
+
+      - name: Package macOS release zip
+        run: |
+          mkdir -p release_mac
+          cp -R "dist/ZhixueReportApp.app" "release_mac/ZhixueReportApp.app"
+          cp "使用说明.txt" "release_mac/点我先看_使用说明.txt"
+          ditto -c -k --sequesterRsrc "release_mac" "ZhixueAnnualReport-macOS.zip"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: ZhixueAnnualReport-macOS.zip
+
+  publish-release:
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.event.inputs.tag || 'v1.0.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "智学网年度报告 · 免安装一键版 ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: false
+          body: |
+            ## 零门槛一键生成你的智学网高中年度报告
+
+            无需安装 Python、无需敲命令行、所有成绩与登录态均 100% 留在本机！
+
+            ### 下载对应版本
+            - **Windows 电脑**：下载下方 `ZhixueAnnualReport-Windows.zip` -> 解压 -> 双击 `智学网年度报告一键生成.exe`
+            - **macOS 电脑**：下载下方 `ZhixueAnnualReport-macOS.zip` -> 解压 -> 打开 `ZhixueReportApp.app`
+
+            ### 三步上手
+            1. 双击打开工具后，浏览器会自动弹出美观的操作界面。
+            2. 点击 **「打开浏览器登录智学网」**，在弹出的窗口里正常输入账号密码（或扫码）登录，登录成功后工具会自动识别。
+            3. 可选填昵称 / 勾选「隐藏学校名称」，点击 **「开始抓取并生成双版本报告」**，等待约 30~90 秒即可直接打开两份离线 HTML 报告与 5-Sheet Excel 成绩总表！
+
+            > 首次打开若 Windows 弹出蓝框「Windows 已保护你的电脑」，因为开源工具未购买商业代码签名证书，点击 **「更多信息」->「仍要运行」** 即可。macOS 首次运行可在「系统设置 -> 隐私与安全性」中点击「仍要打开」。
+          files: |
+            artifacts/windows-release/ZhixueAnnualReport-Windows.zip
+            artifacts/macos-release/ZhixueAnnualReport-macOS.zip
